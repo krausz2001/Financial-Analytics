@@ -182,18 +182,6 @@ A visualização dos preços históricos permite identificar tendências de long
 #| dependson: importar-acoes
 #| echo: true
 
-# Verificar se as variáveis necessárias estão disponíveis
-# No Quarto, variáveis de chunks Python devem estar disponíveis globalmente
-# Se este erro ocorrer, tente limpar o cache: delete a pasta trabalhofinal_gemni_cache
-try:
-    _test = data
-except NameError:
-    raise NameError(
-        "Variável 'data' não encontrada. "
-        "O chunk 'importar-acoes' deve ser executado primeiro. "
-        "Solução: Delete a pasta 'trabalhofinal_gemni_cache' e renderize novamente."
-    )
-
 # 1. Criar gráfico interativo com Plotly
 fig = go.Figure()
 
@@ -228,8 +216,7 @@ fig.update_layout(
         x=0.01
     ),
     template='plotly_white',
-    height=600,
-    width=1200
+    height=600
 )
 # 4. Adicionar grid
 fig.update_xaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
@@ -410,7 +397,7 @@ for i, ticker in enumerate(tickers):
     ax3.grid(True, alpha=0.3)
 
 plt.tight_layout()
-plt.show()
+# Removido plt.show() - Quarto captura a figura automaticamente
 
 # Tabela resumo
 summary_dist = pd.DataFrame({
@@ -704,7 +691,7 @@ Esta propriedade aditiva do beta é uma das vantagens do modelo CAPM, permitindo
 
 ```{python}
 #| label: beta-calculation
-#| dependson: importar-acoes
+#| dependson: [importar-acoes, equal-weight-portfolio]
 #| cache: true
 
 betas = {}
@@ -719,14 +706,35 @@ for ticker in tickers:
 
 # Beta do Portfólio Inicial
 beta_port_eq = np.sum(list(betas.values()) * weights_eq)
+```
 
-# Exibição
+```{python}
+#| label: beta-individuals-chart
+#| dependson: beta-calculation
+#| fig-cap: "Betas Individuais (Sensibilidade ao Ibovespa)"
+
+# Preparar dados para o gráfico
 beta_df = pd.DataFrame.from_dict(betas, orient='index', columns=['Beta'])
 beta_df = beta_df.sort_values(by='Beta', ascending=False)
 
-fig_beta = px.bar(beta_df, x=beta_df.index, y='Beta', title='Betas Individuais (Sensibilidade ao Ibovespa)', color='Beta')
+# Criar gráfico de barras
+fig_beta = px.bar(beta_df, x=beta_df.index, y='Beta', 
+                  title='Betas Individuais (Sensibilidade ao Ibovespa)', 
+                  color='Beta',
+                  color_continuous_scale='RdYlGn')
 fig_beta.add_hline(y=1, line_dash="dash", annotation_text="Mercado (1.0)")
+fig_beta.update_layout(
+    xaxis_title='Ativo',
+    yaxis_title='Beta',
+    template='plotly_white',
+    height=500
+)
 fig_beta
+```
+
+```{python}
+#| label: beta-portfolio-print
+#| dependson: beta-calculation
 
 print(f"Beta do Portfólio Inicial: {beta_port_eq:.4f}")
 ```
@@ -802,6 +810,251 @@ port_opt_daily_ret = asset_returns.dot(weights_opt)
 res_opt_garch = arch_model(port_opt_daily_ret * 100, vol='Garch', p=1, q=1).fit(disp='off')
 vol_forecast_opt_garch = np.sqrt(res_opt_garch.forecast(horizon=1).variance.iloc[-1, 0]) / 100
 ```
+
+## Simulação de Performance Histórica da Carteira
+
+### Simulação do Valor da Carteira ao Longo do Tempo
+
+Para avaliar o desempenho real das estratégias de alocação, simulamos o valor que um investidor teria obtido caso tivesse investido R$ 10.000,00 conforme cada uma das carteiras (inicial e otimizada) desde o início do período histórico analisado.
+
+A simulação utiliza os retornos históricos calculados para cada estratégia e aplica a composição de retornos ao longo do tempo:
+
+$$V_t = V_0 \times \prod_{i=1}^{t} (1 + r_{p,i})$$
+
+onde:
+- $V_t$: Valor da carteira no período $t$
+- $V_0$: Investimento inicial (R$ 10.000,00)
+- $r_{p,i}$: Retorno do portfólio no período $i$
+
+Esta análise permite visualizar:
+- **Evolução temporal**: Como o valor da carteira evoluiu ao longo do período histórico
+- **Comparação direta**: Diferença de performance entre estratégias
+- **Valor final**: Quanto cada estratégia teria gerado ao final do período
+
+```{python}
+#| label: portfolio-simulation
+#| dependson: optimization
+#| fig-cap: "Evolução do Valor da Carteira: Comparação entre Pesos Iniciais e Otimizados (Investimento Inicial: R$ 10.000,00)"
+
+# Investimento inicial
+initial_investment = 10000
+
+# Garantir que são Series (não DataFrame)
+if isinstance(port_eq_returns, pd.DataFrame):
+    port_eq_returns = port_eq_returns.iloc[:, 0] if len(port_eq_returns.columns) > 0 else port_eq_returns.squeeze()
+if isinstance(port_opt_daily_ret, pd.DataFrame):
+    port_opt_daily_ret = port_opt_daily_ret.iloc[:, 0] if len(port_opt_daily_ret.columns) > 0 else port_opt_daily_ret.squeeze()
+
+# Converter para Series se necessário
+if not isinstance(port_eq_returns, pd.Series):
+    port_eq_returns = pd.Series(port_eq_returns)
+if not isinstance(port_opt_daily_ret, pd.Series):
+    port_opt_daily_ret = pd.Series(port_opt_daily_ret)
+
+# Remover valores NaN antes da conversão
+port_eq_returns = port_eq_returns.dropna()
+port_opt_daily_ret = port_opt_daily_ret.dropna()
+
+# Converter retornos logarítmicos para aritméticos
+# Como os retornos são logarítmicos, precisamos converter: r_aritmetico = exp(r_log) - 1
+port_eq_returns_arith = np.exp(port_eq_returns) - 1
+port_opt_returns_arith = np.exp(port_opt_daily_ret) - 1
+
+# Remover valores infinitos ou muito grandes
+port_eq_returns_arith = port_eq_returns_arith.replace([np.inf, -np.inf], np.nan).dropna()
+port_opt_returns_arith = port_opt_returns_arith.replace([np.inf, -np.inf], np.nan).dropna()
+
+# Garantir que ambos têm os mesmos índices
+common_idx = port_eq_returns_arith.index.intersection(port_opt_returns_arith.index)
+
+if len(common_idx) == 0:
+    raise ValueError("Não há índices em comum entre port_eq_returns e port_opt_daily_ret.")
+
+# Filtrar apenas índices comuns
+port_eq_returns_arith = port_eq_returns_arith.loc[common_idx]
+port_opt_returns_arith = port_opt_returns_arith.loc[common_idx]
+
+# Ordenar por índice para garantir ordem cronológica
+port_eq_returns_arith = port_eq_returns_arith.sort_index()
+port_opt_returns_arith = port_opt_returns_arith.sort_index()
+common_idx = common_idx.sort_values()
+
+# Calcular valor acumulado ao longo do tempo
+# Valor_t = Valor_0 * (1 + r1) * (1 + r2) * ... * (1 + rt)
+portfolio_eq_value = initial_investment * (1 + port_eq_returns_arith).cumprod()
+portfolio_opt_value = initial_investment * (1 + port_opt_returns_arith).cumprod()
+
+# Remover valores inválidos do resultado
+portfolio_eq_value = portfolio_eq_value.replace([np.inf, -np.inf], np.nan)
+portfolio_opt_value = portfolio_opt_value.replace([np.inf, -np.inf], np.nan)
+
+# Preencher NaN com forward fill e depois com valor inicial se necessário
+portfolio_eq_value = portfolio_eq_value.ffill().fillna(initial_investment)
+portfolio_opt_value = portfolio_opt_value.ffill().fillna(initial_investment)
+
+# Criar DataFrame com os valores
+portfolio_values_df = pd.DataFrame({
+    'Carteira Inicial (Pesos Iguais)': portfolio_eq_value,
+    'Carteira Otimizada': portfolio_opt_value
+}, index=common_idx)
+
+# Calcular estatísticas resumo
+final_value_eq = portfolio_eq_value.iloc[-1]
+final_value_opt = portfolio_opt_value.iloc[-1]
+total_return_eq = (final_value_eq / initial_investment - 1) * 100
+total_return_opt = (final_value_opt / initial_investment - 1) * 100
+difference = final_value_opt - final_value_eq
+difference_pct = (difference / initial_investment) * 100
+
+# Preparar dados para o gráfico (garantir que são arrays numpy)
+x_data = portfolio_values_df.index
+y_eq = portfolio_values_df['Carteira Inicial (Pesos Iguais)'].values
+y_opt = portfolio_values_df['Carteira Otimizada'].values
+
+# Criar gráfico comparativo
+fig_simulation = go.Figure()
+
+# Adicionar linha da carteira inicial
+fig_simulation.add_trace(go.Scatter(
+    x=x_data,
+    y=y_eq,
+    mode='lines',
+    name='Carteira Inicial (Pesos Iguais)',
+    line=dict(width=2.5, color='#1f77b4'),
+    hovertemplate='<b>Carteira Inicial</b><br>' +
+                  'Data: %{x}<br>' +
+                  'Valor: R$ %{y:,.2f}<br>' +
+                  '<extra></extra>'
+))
+
+# Adicionar linha da carteira otimizada
+fig_simulation.add_trace(go.Scatter(
+    x=x_data,
+    y=y_opt,
+    mode='lines',
+    name='Carteira Otimizada',
+    line=dict(width=2.5, color='#ff7f0e'),
+    hovertemplate='<b>Carteira Otimizada</b><br>' +
+                  'Data: %{x}<br>' +
+                  'Valor: R$ %{y:,.2f}<br>' +
+                  '<extra></extra>'
+))
+
+# Adicionar linha de referência (investimento inicial)
+fig_simulation.add_hline(
+    y=initial_investment,
+    line_dash="dash",
+    line_color="gray",
+    annotation_text=f"Investimento Inicial: R$ {initial_investment:,.2f}",
+    annotation_position="right"
+)
+
+# Configurar layout
+fig_simulation.update_layout(
+    title={
+        'text': 'Evolução do Valor da Carteira ao Longo do Tempo<br><sub>Investimento Inicial: R$ 10.000,00</sub>',
+        'x': 0.5,
+        'xanchor': 'center',
+        'font': {'size': 18, 'family': 'Arial Black'}
+    },
+    xaxis_title='Data',
+    yaxis_title='Valor da Carteira (R$)',
+    hovermode='x unified',
+    legend=dict(
+        yanchor="top",
+        y=0.99,
+        xanchor="left",
+        x=0.01
+    ),
+    template='plotly_white',
+    height=600
+)
+
+# Adicionar grid
+fig_simulation.update_xaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
+fig_simulation.update_yaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
+
+# Formatar eixo Y como moeda
+fig_simulation.update_yaxes(tickformat='R$ ,.0f')
+
+# Exibir gráfico
+fig_simulation
+
+# Exibir estatísticas resumo
+print("\n" + "="*80)
+print("RESUMO DA SIMULAÇÃO DE PERFORMANCE HISTÓRICA")
+print("="*80)
+print(f"\nInvestimento Inicial: R$ {initial_investment:,.2f}")
+
+# Formatar datas de forma segura
+try:
+    start_date = common_idx[0]
+    end_date = common_idx[-1]
+    if hasattr(start_date, 'strftime'):
+        start_str = start_date.strftime('%d/%m/%Y')
+        end_str = end_date.strftime('%d/%m/%Y')
+    else:
+        start_str = str(start_date)
+        end_str = str(end_date)
+    print(f"\nPeríodo: {start_str} até {end_str}")
+except (IndexError, AttributeError):
+    print(f"\nPeríodo: {len(common_idx)} observações disponíveis")
+
+print(f"Número de dias úteis: {len(common_idx)}")
+
+print("\n" + "-"*80)
+print("CARTEIRA INICIAL (PESOS IGUAIS):")
+print("-"*80)
+print(f"  Valor Final: R$ {final_value_eq:,.2f}")
+print(f"  Retorno Total: {total_return_eq:+.2f}%")
+print(f"  Retorno Anualizado: {((final_value_eq/initial_investment)**(252/len(common_idx)) - 1)*100:+.2f}%")
+
+print("\n" + "-"*80)
+print("CARTEIRA OTIMIZADA:")
+print("-"*80)
+print(f"  Valor Final: R$ {final_value_opt:,.2f}")
+print(f"  Retorno Total: {total_return_opt:+.2f}%")
+print(f"  Retorno Anualizado: {((final_value_opt/initial_investment)**(252/len(common_idx)) - 1)*100:+.2f}%")
+
+print("\n" + "-"*80)
+print("COMPARAÇÃO:")
+print("-"*80)
+print(f"  Diferença Absoluta: R$ {difference:,.2f}")
+print(f"  Diferença Percentual: {difference_pct:+.2f}%")
+if difference > 0:
+    print(f"  → A carteira otimizada gerou R$ {difference:,.2f} a mais que a carteira inicial")
+else:
+    print(f"  → A carteira inicial gerou R$ {abs(difference):,.2f} a mais que a carteira otimizada")
+print("="*80)
+```
+
+### Visualização da Alocação de Ativos
+
+O gráfico abaixo compara a distribuição dos pesos entre a estratégia inicial (pesos iguais) e a estratégia otimizada, permitindo visualizar como a otimização redistribuiu o capital entre os ativos.
+
+```{python}
+#| label: allocation-chart
+#| dependson: optimization
+#| fig-cap: "Alocação de Ativos: Comparação entre Pesos Iniciais e Otimizados"
+
+# DataFrame de Pesos
+df_comp_weights = pd.DataFrame({
+    'Ativo': tickers,
+    'Peso Inicial': weights_eq,
+    'Peso Otimizado': weights_opt
+}).round(4)
+
+# Plot Alocação
+fig_comp = px.bar(df_comp_weights, x='Ativo', y=['Peso Inicial', 'Peso Otimizado'], 
+                  barmode='group', title='Alocação de Ativos: Antes vs. Depois')
+fig_comp.update_layout(
+    yaxis_title='Peso na Carteira',
+    template='plotly_white',
+    height=500
+)
+fig_comp
+```
+
 ## Comparação: Portfólio Inicial vs. Portfólio Otimizado
 
 ### Análise Comparativa
@@ -827,19 +1080,14 @@ A otimização busca melhorar a eficiência do portfólio, geralmente resultando
 #| label: final-comparison
 #| dependson: optimization
 
-# DataFrame de Pesos
+# DataFrame de Pesos (para tabela comparativa)
 df_comp_weights = pd.DataFrame({
     'Ativo': tickers,
     'Peso Inicial': weights_eq,
     'Peso Otimizado': weights_opt
 }).round(4)
 
-# Plot Alocação
-fig_comp = px.bar(df_comp_weights, x='Ativo', y=['Peso Inicial', 'Peso Otimizado'], 
-                  barmode='group', title='Alocação de Ativos: Antes vs. Depois')
-fig_comp
-
-# DataFrame de Métricas
+# DataFrame de Métricas Comparativas
 metrics_df = pd.DataFrame({
     'Métrica': ['Retorno Anual Esperado', 'Volatilidade Anual (Histórica)', 'Índice de Sharpe', 'Beta do Portfólio', 'Volatilidade GARCH (T+1)'],
     'Inicial (Pesos Iguais)': [
@@ -858,11 +1106,22 @@ metrics_df = pd.DataFrame({
     ]
 }).round(4)
 
-print("\n--- Tabela Resumo das Métricas ---")
+# Exibir tabela de alocação de pesos
+print("\n" + "="*80)
+print("COMPARAÇÃO DE ALOCAÇÃO DE ATIVOS")
+print("="*80)
+print(df_comp_weights.to_string(index=False))
+print("="*80)
+
+# Exibir tabela de métricas comparativas
+print("\n" + "="*80)
+print("COMPARAÇÃO DE MÉTRICAS DE PERFORMANCE")
+print("="*80)
 pd.set_option('display.max_columns', None)
 pd.set_option('display.width', 1000)
 from IPython.display import display
 display(metrics_df)
+print("="*80)
 ```
 
 Ao compararmos a alocação ingênua (pesos iguais) com a otimizada, percebemos que a diversificação simples não foi suficiente para garantir performance. O portfólio inicial carregava ativos que destruíam valor (retorno de 0.24%). A otimização de Markowitz identificou as ineficiências, retirou peso dos ativos tóxicos e encontrou uma fronteira eficiente que entrega 21% de retorno anual com uma volatilidade menor (13.7%), resultando em um Índice de Sharpe de 1.53, transformando um investimento medíocre em uma carteira robusta e defensiva (Beta 0.50).
