@@ -1,7 +1,7 @@
 ---
 title: "Análise Financeira de Portfólio"
 subtitle: "Modelagem de Volatilidade GARCH, CAPM e Otimização de Portfólio"
-author: "Alexandre Krausz, Bruno Lira"
+author: "Alexandre Krausz, Bruno Lira, Gabriel Croquer"
 date: today
 format:
   html:
