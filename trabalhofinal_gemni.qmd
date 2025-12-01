@@ -1,0 +1,911 @@
+---
+title: "Análise Financeira de Portfólio"
+subtitle: "Modelagem de Volatilidade GARCH, CAPM e Otimização de Portfólio"
+author: "Alexandre Krausz"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    theme: cosmo
+    fig-width: 10
+    fig-height: 6
+execute:
+  echo: true
+  output: true
+  warning: false
+  message: false
+jupyter: python3
+---
+
+# Análise Financeira de Portfólio: Modelagem de Volatilidade e Otimização
+
+## Introdução
+
+Este documento apresenta uma análise financeira completa de um portfólio de ações, utilizando técnicas avançadas de modelagem de risco e otimização. A análise abrange:
+
+- **Modelagem de Volatilidade Condicional (GARCH)**: Captura da heterocedasticidade condicional nos retornos dos ativos
+- **Análise CAPM**: Cálculo de betas individuais e de portfólio em relação ao benchmark de mercado
+- **Otimização de Portfólio**: Aplicação da teoria moderna de portfólio (Markowitz) para maximização do Índice de Sharpe
+- **Previsão de Volatilidade**: Utilização de modelos GARCH para previsão um passo à frente da volatilidade
+
+Os dados históricos foram obtidos do Yahoo Finance para um período de 5 anos, incluindo ações brasileiras e internacionais, com o Ibovespa (^BVSP) como benchmark de mercado.
+
+## Configuração do Ambiente
+
+### Bibliotecas Utilizadas
+
+A análise utiliza as seguintes bibliotecas Python especializadas em finanças quantitativas:
+
+- **pandas e numpy**: Manipulação e processamento de dados financeiros
+- **yfinance**: Download de dados históricos do Yahoo Finance
+- **arch**: Modelagem GARCH para volatilidade condicional
+- **statsmodels**: Estimação de modelos econométricos (regressão OLS para CAPM)
+- **scipy.optimize**: Algoritmos de otimização para portfólio
+- **plotly e matplotlib**: Visualização interativa e estática dos dados
+- **seaborn**: Estilização de gráficos
+
+A integração entre R (via `reticulate`) e Python permite aproveitar as melhores ferramentas de cada linguagem para análise financeira.
+
+
+```{python}
+#| label: setup
+#| include: false
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import yfinance as yf
+import plotly.graph_objects as go
+import plotly.express as px
+from plotly.subplots import make_subplots
+import warnings
+warnings.filterwarnings('ignore')
+
+# Importações adicionais para análise financeira
+from arch import arch_model
+import statsmodels.api as sm
+from scipy.optimize import minimize
+
+# Configuração de estilo
+plt.style.use('seaborn-v0_8')
+sns.set_palette("husl")
+```
+
+## Importação e Preparação dos Dados
+
+### Seleção dos Ativos
+
+A carteira analisada é composta por cinco ativos diversificados:
+
+- **FATN11.SA**: Fundo de Investimento Imobiliário (FII) - Setor de logística
+- **HAPV3.SA**: Ação ordinária - Setor de saúde
+- **NYT**: The New York Times Company - Setor de mídia (EUA)
+- **COCA34.SA**: Coca-Cola Company - Setor de consumo (ADR brasileiro)
+- **ITUB4.SA**: Itaú Unibanco - Setor financeiro
+
+O benchmark utilizado é o **Ibovespa (^BVSP)**, principal índice da bolsa brasileira, representando aproximadamente 80% do volume negociado na B3.
+
+### Processamento dos Dados
+
+Os dados históricos são importados e processados da seguinte forma:
+
+1. **Preços de Fechamento**: Extração dos preços de fechamento ajustados para dividendos e splits
+2. **Retornos Logarítmicos**: Cálculo dos retornos logarítmicos contínuos, que possuem propriedades estatísticas superiores (simetria, aditividade temporal)
+3. **Alinhamento Temporal**: Sincronização dos índices de data entre ativos e benchmark para garantir consistência nas análises subsequentes
+
+Os retornos logarítmicos são calculados como: $r_t = \ln(P_t / P_{t-1}) = \ln(P_t) - \ln(P_{t-1})$, onde $P_t$ representa o preço no tempo $t$.
+
+```{python}
+#| label: importar-acoes
+#| echo: true
+#| output: true
+#| cache: true
+
+# Lista de ações
+stocks_list = ['FATN11.SA', 'HAPV3.SA', 'NYT', 'COCA34.SA', 'ITUB4.SA']
+
+# Download dos dados históricos (últimos 5 anos)
+data_raw = yf.download(stocks_list, period='5y', timeout=30)
+
+# Extrair apenas a coluna Close
+if isinstance(data_raw.columns, pd.MultiIndex):
+    data = data_raw['Close'].copy()
+else:
+    data = data_raw['Close'].copy() if 'Close' in data_raw.columns else data_raw.copy()
+
+# Garantir que data é um DataFrame
+if isinstance(data, pd.Series):
+    data = data.to_frame()
+
+# Definir tickers (nomes das colunas)
+tickers = list(data.columns)
+
+# Função para calcular retornos logarítmicos (mesma do notebook)
+def log_returns(df):
+    """Calcula retornos logarítmicos de um DataFrame ou Series"""
+    df_ = df.copy()
+    if isinstance(df_, pd.Series):
+        # Se for Series, converter para DataFrame temporariamente
+        df_ = df_.to_frame()
+    
+    # Calcular retornos logarítmicos
+    for col in df_.columns:
+        df_[col] = np.log(df_[col]).diff()
+    
+    result = df_.dropna()
+    return result
+
+# Calcular retornos logarítmicos dos ativos
+asset_returns = log_returns(data)
+
+# Download do benchmark (Ibovespa para ações brasileiras)
+benchmark = '^BVSP'  # Ibovespa
+bench_download = yf.download(benchmark, period='5y', timeout=30)
+
+# Extrair Close do benchmark (mesma abordagem do notebook)
+ibov = bench_download['Close'].copy()
+
+# Calcular retornos usando a função log_returns (retorna DataFrame)
+bench_returns = log_returns(ibov)
+
+# Renomear coluna para o nome do benchmark (se necessário)
+if len(bench_returns.columns) == 1:
+    bench_returns.columns = [benchmark]
+
+# Alinhar índices de retornos
+common_dates = asset_returns.index.intersection(bench_returns.index)
+asset_returns = asset_returns.loc[common_dates]
+bench_returns = bench_returns.loc[common_dates]
+
+print(f"Dados importados com sucesso!")
+print(f"Período: {data.index[0]} até {data.index[-1]}")
+print(f"Número de observações: {len(data)}")
+print(f"Tickers: {tickers}")
+print("\nPrimeiras linhas dos preços:")
+print(data.head())
+print("\nPrimeiras linhas dos retornos:")
+print(asset_returns.head())
+```
+
+## Análise Exploratória dos Dados
+
+### Evolução dos Preços das Ações
+
+A visualização dos preços históricos permite identificar tendências de longo prazo, períodos de alta volatilidade e correlações visuais entre os ativos. O gráfico interativo abaixo mostra a evolução dos preços de fechamento de cada ativo ao longo do período analisado.
+
+```{python}
+#| label: grafico-precos
+#| fig-cap: "Evolução dos preços de fechamento das ações ao longo do tempo (gráfico interativo)"
+#| dependson: importar-acoes
+#| echo: true
+
+# Verificar se as variáveis necessárias estão disponíveis
+# No Quarto, variáveis de chunks Python devem estar disponíveis globalmente
+# Se este erro ocorrer, tente limpar o cache: delete a pasta trabalhofinal_gemni_cache
+try:
+    _test = data
+except NameError:
+    raise NameError(
+        "Variável 'data' não encontrada. "
+        "O chunk 'importar-acoes' deve ser executado primeiro. "
+        "Solução: Delete a pasta 'trabalhofinal_gemni_cache' e renderize novamente."
+    )
+
+# 1. Criar gráfico interativo com Plotly
+fig = go.Figure()
+
+# 2. Adicionar cada ação como uma linha
+for col in data.columns:
+    fig.add_trace(go.Scatter(
+        x=data.index,
+        y=data[col],
+        mode='lines',
+        name=col,
+        line=dict(width=2),
+        hovertemplate='<b>%{fullData.name}</b><br>' +
+                      'Data: %{x}<br>' +
+                      'Preço: R$ %{y:,.2f}<br>' +
+                      '<extra></extra>'
+    ))
+# 3. Configurar layout
+fig.update_layout(
+    title={
+        'text': 'Evolução dos Preços das Ações',
+        'x': 0.5,
+        'xanchor': 'center',
+        'font': {'size': 18, 'family': 'Arial Black'}
+    },
+    xaxis_title='Data',
+    yaxis_title='Preço de Fechamento (R$)',
+    hovermode='x unified',
+    legend=dict(
+        yanchor="top",
+        y=0.99,
+        xanchor="left",
+        x=0.01
+    ),
+    template='plotly_white',
+    height=600,
+    width=1200
+)
+# 4. Adicionar grid
+fig.update_xaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
+fig.update_yaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
+
+# Retornar a figura para renderização no Quarto
+fig
+```
+
+### Performance Relativa (Base 100)
+
+Para facilitar a comparação entre ativos com preços em escalas diferentes, normalizamos todos os preços para uma base 100 no início do período. Isso permite visualizar claramente qual ativo apresentou melhor performance acumulada, independentemente do preço inicial.
+
+A normalização é calculada como: $P_{normalizado,t} = \frac{P_t}{P_0} \times 100$, onde $P_0$ é o preço inicial.
+
+```{python}
+#| label: plot-prices
+#| fig-cap: "Performance Relativa (Base 100)"
+#| dependson: importar-acoes
+
+# Normalização Base 100
+normalized_prices = (data[tickers] / data[tickers].iloc[0]) * 100
+
+fig_price = px.line(normalized_prices, title='Evolução dos Preços (Base 100)')
+fig_price.update_layout(yaxis_title='Preço Normalizado')
+fig_price
+```
+
+```{python}
+#| label: plot-returns
+#| fig-cap: "Retornos Diários e Identificação de Clusters de Volatilidade"
+#| dependson: importar-acoes
+
+fig_ret = make_subplots(rows=len(tickers), cols=1, shared_xaxes=True, 
+                        subplot_titles=tickers, vertical_spacing=0.03)
+
+for i, ticker in enumerate(tickers):
+    fig_ret.add_trace(go.Scatter(x=asset_returns.index, y=asset_returns[ticker], name=ticker),
+                      row=i+1, col=1)
+
+fig_ret.update_layout(height=1000, title_text="Retornos Diários (Identificação de Clusters de Volatilidade)", showlegend=False)
+fig_ret
+```
+
+### Identificação de Heterocedasticidade Condicional
+
+A análise visual dos retornos diários revela um fenômeno conhecido como **"volatility clustering"** (agrupamento de volatilidade), característico de séries financeiras. Observa-se que:
+
+- **Períodos de calmaria**: Retornos pequenos tendem a ser seguidos por retornos pequenos
+- **Períodos de turbulência**: Retornos grandes (positivos ou negativos) tendem a ser seguidos por retornos grandes
+- **Eventos extremos**: Crises financeiras (como a pandemia de COVID-19 em março de 2020) geram clusters de alta volatilidade
+
+Este padrão viola a premissa de homocedasticidade (variância constante) assumida por modelos tradicionais, justificando o uso de modelos **GARCH (Generalized Autoregressive Conditional Heteroskedasticity)** que capturam a variância condicional variável no tempo.
+
+A heterocedasticidade condicional é formalmente definida como: $\text{Var}(r_t | \mathcal{F}_{t-1}) = \sigma_t^2$, onde $\sigma_t^2$ varia ao longo do tempo e depende da informação disponível até $t-1$.
+
+## Modelagem de Volatilidade Condicional: GARCH
+
+### Fundamentos Teóricos
+
+O modelo **GARCH(1,1)** é amplamente utilizado em finanças para modelar a volatilidade condicional dos retornos. A especificação do modelo é:
+
+$$r_t = \mu + \epsilon_t$$
+
+$$\epsilon_t = \sigma_t z_t, \quad z_t \sim \text{i.i.d.}(0,1)$$
+
+$$\sigma_t^2 = \omega + \alpha r_{t-1}^2 + \beta \sigma_{t-1}^2$$
+
+onde:
+- $\omega > 0$: Constante (termo de intercepto)
+- $\alpha \geq 0$: Coeficiente do termo ARCH (reação a choques passados)
+- $\beta \geq 0$: Coeficiente do termo GARCH (persistência da volatilidade)
+- $\alpha + \beta < 1$: Condição de estacionariedade
+
+O modelo GARCH(1,1) captura três características importantes:
+1. **Reação a choques**: Choques grandes aumentam a volatilidade no período seguinte
+2. **Persistência**: A volatilidade tende a persistir ao longo do tempo
+3. **Reversão à média**: A volatilidade converge para um nível de longo prazo
+
+### Seleção de Distribuição: Análise Exploratória
+
+Antes de ajustar os modelos GARCH, é fundamental escolher a distribuição adequada para os erros do modelo. Retornos financeiros frequentemente apresentam **caudas pesadas** (excesso de curtose), o que justifica o uso da distribuição **t-Student** ao invés da Normal.
+
+A seleção da distribuição é realizada através de:
+
+1. **Análise de Estatísticas Descritivas**: Assimetria e curtose dos retornos
+2. **Histogramas com Densidades Teóricas**: Comparação visual entre distribuições Normal e t-Student
+3. **Gráficos Q-Q (Quantil-Quantil)**: Avaliação do ajuste nas caudas da distribuição
+
+```{python}
+#| label: distribution-analysis
+#| dependson: importar-acoes
+#| fig-cap: "Análise Exploratória de Distribuições: Histogramas, Q-Q Plots e Estatísticas"
+#| fig-width: 100%
+
+from scipy import stats
+from scipy.stats import norm, t as t_dist
+
+# Estatísticas descritivas
+distribution_stats = {}
+
+for ticker in tickers:
+    returns = asset_returns[ticker].dropna()
+    
+    # Calcular estatísticas
+    mean_ret = returns.mean()
+    std_ret = returns.std()
+    skew = returns.skew()
+    kurt = returns.kurtosis()  # Curtose excesso (Normal = 0, então curtose total = 3)
+    
+    # Padronizar retornos
+    returns_std = (returns - mean_ret) / std_ret
+    
+    distribution_stats[ticker] = {
+        'mean': mean_ret,
+        'std': std_ret,
+        'skewness': skew,
+        'kurtosis': kurt + 3,  # Curtose total
+        'returns_std': returns_std
+    }
+    
+    print(f"\n{ticker}:")
+    print(f"  Assimetria: {skew:.3f} (Normal = 0)")
+    print(f"  Curtose: {kurt + 3:.3f} (Normal = 3)")
+    if kurt > 0:
+        print(f"  → Caudas pesadas detectadas! (Curtose > 3)")
+    else:
+        print(f"  → Caudas próximas da Normal")
+
+# Criar gráficos Q-Q e histogramas
+fig, axes = plt.subplots(len(tickers), 3, figsize=(18, 5*len(tickers)))
+if len(tickers) == 1:
+    axes = axes.reshape(1, -1)
+
+for i, ticker in enumerate(tickers):
+    returns_std = distribution_stats[ticker]['returns_std']
+    kurt = distribution_stats[ticker]['kurtosis']
+    
+    # 1. Histograma com densidades teóricas
+    ax1 = axes[i, 0]
+    ax1.hist(returns_std, bins=50, density=True, alpha=0.7, label='Dados', color='steelblue')
+    
+    # Densidade Normal
+    x_norm = np.linspace(returns_std.min(), returns_std.max(), 100)
+    ax1.plot(x_norm, norm.pdf(x_norm), 'r-', label='Normal', linewidth=2)
+    
+    # Densidade t-Student (estimar graus de liberdade)
+    # Usar curtose para estimar: kurtosis = 3 + 6/(df-4) para t-Student
+    if kurt > 3:
+        df_est = 6 / (kurt - 3) + 4
+        df_est = max(2.1, min(df_est, 30))  # Limitar entre 2.1 e 30
+        ax1.plot(x_norm, t_dist.pdf(x_norm, df_est), 'g-', 
+                label=f't-Student (df≈{df_est:.1f})', linewidth=2)
+    
+    ax1.set_title(f'{ticker} - Histograma e Densidades')
+    ax1.set_xlabel('Retornos Padronizados')
+    ax1.set_ylabel('Densidade')
+    ax1.legend()
+    ax1.grid(True, alpha=0.3)
+    
+    # 2. Q-Q Plot vs Normal
+    ax2 = axes[i, 1]
+    stats.probplot(returns_std, dist="norm", plot=ax2)
+    ax2.set_title(f'{ticker} - Q-Q Plot vs Normal')
+    ax2.grid(True, alpha=0.3)
+    
+    # 3. Q-Q Plot vs t-Student
+    ax3 = axes[i, 2]
+    if kurt > 3:
+        df_est = 6 / (kurt - 3) + 4
+        df_est = max(2.1, min(df_est, 30))
+        stats.probplot(returns_std, dist=t_dist(df_est), plot=ax3)
+        ax3.set_title(f'{ticker} - Q-Q Plot vs t-Student (df≈{df_est:.1f})')
+    else:
+        ax3.text(0.5, 0.5, 'Curtose próxima\nda Normal\n(t-Student não necessário)', 
+                ha='center', va='center', transform=ax3.transAxes, fontsize=12)
+        ax3.set_title(f'{ticker} - Q-Q Plot vs t-Student')
+    ax3.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.show()
+
+# Tabela resumo
+summary_dist = pd.DataFrame({
+    'Ticker': tickers,
+    'Assimetria': [distribution_stats[t]['skewness'] for t in tickers],
+    'Curtose': [distribution_stats[t]['kurtosis'] for t in tickers],
+    'Sugestão': [
+        't-Student' if distribution_stats[t]['kurtosis'] > 4 else 'Normal'
+        for t in tickers
+    ]
+})
+
+print("\n" + "="*60)
+print("RESUMO: SUGESTÃO DE DISTRIBUIÇÃO")
+print("="*60)
+print(summary_dist.to_string(index=False))
+print("\n💡 Analise os gráficos Q-Q acima para confirmar a escolha!")
+print("   - Q-Q Normal: pontos próximos da linha = Normal adequada")
+print("   - Q-Q t-Student: melhor ajuste nas caudas = t-Student preferível")
+```
+
+### Escolha Manual de Distribuições
+
+Com base na análise visual dos gráficos Q-Q e histogramas acima, escolhemos manualmente a distribuição mais adequada para cada ativo. Esta escolha será utilizada na otimização dos modelos GARCH.
+
+```{python}
+#| label: choose-distributions
+#| dependson: distribution-analysis
+
+# ESCOLHA MANUAL BASEADA NOS GRÁFICOS Q-Q E ANÁLISE VISUAL
+# Analise os gráficos acima e defina a distribuição para cada ativo
+
+# Opções:
+# - ['Normal']: usar apenas distribuição Normal
+# - ['t']: usar apenas distribuição t-Student
+# - ['Normal', 't']: testar ambas e escolher a melhor por AIC
+
+distributions_by_ticker = {
+    'FATN11.SA': ['Normal', 't'],  # Testar ambas
+    'HAPV3.SA': ['Normal', 't'],   # Testar ambas
+    'NYT': ['Normal', 't'],        # Testar ambas
+    'COCA34.SA': ['Normal', 't'],  # Testar ambas
+    'ITUB4.SA': ['Normal', 't']    # Testar ambas
+}
+
+# Alternativas (descomente se preferir escolher manualmente):
+# distributions_by_ticker = {ticker: ['t'] for ticker in tickers}  # Todos t-Student
+# distributions_by_ticker = {ticker: ['Normal'] for ticker in tickers}  # Todos Normal
+
+print("Distribuições escolhidas para cada ativo:")
+for ticker, dists in distributions_by_ticker.items():
+    print(f"  {ticker}: {dists}")
+```
+
+### Ajuste do Modelo com Otimização
+
+Para cada ativo, testamos diferentes especificações de modelos GARCH e selecionamos o melhor baseado em critérios de informação (AIC e BIC). Testamos diferentes ordens (p,q) do modelo GARCH e diferentes distribuições (conforme escolhido na seção anterior).
+
+**Critérios de Seleção:**
+- **AIC (Akaike Information Criterion)**: Penaliza modelos complexos, mas menos que o BIC
+- **BIC (Bayesian Information Criterion)**: Penaliza mais fortemente modelos complexos, favorecendo modelos mais parcimoniosos
+
+O modelo com **menor AIC** é selecionado como o melhor ajuste para cada ativo.
+
+```{python}
+#| label: garch-modeling
+#| dependson: [importar-acoes, choose-distributions]
+#| cache: true
+
+# Grid de ordens GARCH a testar
+garch_orders = [(1,1), (1,2), (2,1), (2,2)]
+
+# Estrutura de dados para armazenar resultados
+results_grid = {
+    ticker: {
+        'models': [],
+        'specs': [],  # Lista de tuplas (p, q, dist)
+        'aic': [],
+        'bic': [],
+        'loglik': [],
+        'converged': [],
+        'best_idx': None,
+        'best_model': None,
+        'best_spec': None
+    }
+    for ticker in tickers
+}
+
+print("=" * 80)
+print("OTIMIZAÇÃO DE MODELOS GARCH POR CRITÉRIOS DE INFORMAÇÃO")
+print("=" * 80)
+
+# Loop de otimização
+for ticker in tickers:
+    print(f"\n[{ticker}] Testando modelos...")
+    r_series = asset_returns[ticker] * 100
+    
+    # Usar apenas as distribuições escolhidas manualmente
+    distributions_to_test = distributions_by_ticker[ticker]
+    
+    for p, q in garch_orders:
+        for dist in distributions_to_test:
+            try:
+                # Criar e ajustar modelo
+                model = arch_model(r_series, vol='Garch', p=p, q=q, dist=dist)
+                res = model.fit(disp='off', show_warning=False)
+                
+                # Validar convergência
+                if res.convergence_flag == 0:  # 0 = convergiu
+                    # Armazenar resultados
+                    results_grid[ticker]['models'].append(res)
+                    results_grid[ticker]['specs'].append((p, q, dist))
+                    results_grid[ticker]['aic'].append(res.aic)
+                    results_grid[ticker]['bic'].append(res.bic)
+                    results_grid[ticker]['loglik'].append(res.loglikelihood)
+                    results_grid[ticker]['converged'].append(True)
+                    
+                    print(f"  ✓ GARCH({p},{q}) - {dist:8s} | AIC: {res.aic:8.2f} | BIC: {res.bic:8.2f}")
+                else:
+                    print(f"  ✗ GARCH({p},{q}) - {dist:8s} | Não convergiu")
+                    
+            except Exception as e:
+                print(f"  ✗ GARCH({p},{q}) - {dist:8s} | Erro: {str(e)[:50]}")
+                results_grid[ticker]['converged'].append(False)
+    
+    # Selecionar melhor modelo (menor AIC)
+    if results_grid[ticker]['aic']:
+        best_idx = np.argmin(results_grid[ticker]['aic'])
+        results_grid[ticker]['best_idx'] = best_idx
+        results_grid[ticker]['best_model'] = results_grid[ticker]['models'][best_idx]
+        results_grid[ticker]['best_spec'] = results_grid[ticker]['specs'][best_idx]
+        
+        p_best, q_best, dist_best = results_grid[ticker]['best_spec']
+        aic_best = results_grid[ticker]['aic'][best_idx]
+        bic_best = results_grid[ticker]['bic'][best_idx]
+        
+        print(f"\n  → MELHOR MODELO: GARCH({p_best},{q_best}) - {dist_best}")
+        print(f"     AIC: {aic_best:.2f} | BIC: {bic_best:.2f}")
+
+# Extrair resultados do melhor modelo
+garch_volatilities = pd.DataFrame(index=asset_returns.index)
+forecasts = {}
+best_models_summary = []
+
+print("\n" + "=" * 80)
+print("RESUMO DOS MELHORES MODELOS SELECIONADOS")
+print("=" * 80)
+
+for ticker in tickers:
+    if results_grid[ticker]['best_model'] is not None:
+        res_best = results_grid[ticker]['best_model']
+        p_best, q_best, dist_best = results_grid[ticker]['best_spec']
+        
+        # Volatilidade condicional
+        garch_volatilities[ticker] = res_best.conditional_volatility / 100
+        
+        # Previsão T+1
+        forecast = res_best.forecast(horizon=1)
+        next_vol = np.sqrt(forecast.variance.iloc[-1, 0]) / 100
+        forecasts[ticker] = next_vol
+        
+        # Resumo
+        best_models_summary.append({
+            'Ticker': ticker,
+            'Modelo': f'GARCH({p_best},{q_best})',
+            'Distribuição': dist_best,
+            'AIC': res_best.aic,
+            'BIC': res_best.bic,
+            'Vol. Prevista (T+1)': f"{next_vol:.2%}"
+        })
+        
+        print(f"{ticker:12s} | {f'GARCH({p_best},{q_best})':12s} | {dist_best:10s} | "
+              f"AIC: {res_best.aic:8.2f} | Vol. T+1: {next_vol:.2%}")
+
+# Criar tabela comparativa
+summary_df = pd.DataFrame(best_models_summary)
+print("\n" + "=" * 80)
+print(summary_df.to_string(index=False))
+```
+### Previsão de Volatilidade Um Passo à Frente
+
+Após o ajuste do modelo, realizamos a previsão da volatilidade para o próximo período ($t+1$). Esta previsão é fundamental para:
+- **Gestão de risco**: Dimensionamento de posições e cálculo de Value at Risk (VaR)
+- **Alocação de ativos**: Ajuste dinâmico de pesos do portfólio
+- **Pricing de derivativos**: Cálculo de preços de opções que dependem da volatilidade
+
+A previsão é obtida através da equação recursiva do modelo GARCH, utilizando os parâmetros estimados e os valores observados até o período $t$.
+
+## Comparação de Volatilidades entre Ativos
+
+A comparação das volatilidades condicionais estimadas permite identificar quais ativos apresentam maior risco ao longo do tempo. Esta análise é crucial para:
+- **Diversificação**: Identificar ativos com padrões de volatilidade complementares
+- **Gestão de risco**: Monitorar a evolução do risco de cada posição
+- **Storytelling financeiro**: Relacionar aumentos de volatilidade com eventos macroeconômicos, setoriais ou específicos das empresas
+
+O gráfico abaixo mostra a evolução temporal da volatilidade condicional estimada para cada ativo, permitindo identificar períodos de maior e menor risco.
+
+```{python}
+#| label: compare-volatility
+#| dependson: garch-modeling
+
+fig_vol = px.line(garch_volatilities, title='Histórico de Volatilidade Condicional Estimada (GARCH)')
+fig_vol.update_layout(yaxis_title='Volatilidade Diária')
+fig_vol
+```
+## Construção e Análise de Portfólio
+
+### Portfólio Inicial: Estratégia de Pesos Iguais (Naïve)
+
+A estratégia de **pesos iguais** (também conhecida como "1/N" ou "Naïve") é uma abordagem simples e amplamente utilizada como benchmark. Nesta estratégia, cada ativo recebe o mesmo peso no portfólio:
+
+$$w_i = \frac{1}{N}, \quad \forall i$$
+
+onde $N$ é o número de ativos no portfólio.
+
+**Vantagens da estratégia de pesos iguais:**
+- Simplicidade de implementação
+- Não requer estimativas de retornos esperados ou matriz de covariância
+- Evita problemas de estimação que podem afetar estratégias mais sofisticadas
+- Funciona bem como benchmark para comparação
+
+**Retorno do portfólio**: O retorno do portfólio é calculado como a média ponderada dos retornos individuais:
+
+$$r_{p,t} = \sum_{i=1}^{N} w_i r_{i,t}$$
+
+Após construir o portfólio, modelamos sua volatilidade utilizando GARCH(1,1), tratando o portfólio como um único ativo. Isso permite capturar a dinâmica de volatilidade agregada do portfólio.
+
+```{python}
+#| label: equal-weight-portfolio
+#| dependson: importar-acoes
+#| cache: true
+
+# Pesos Iguais (1/6)
+weights_eq = np.array([1/len(tickers)] * len(tickers))
+
+# Série de Retornos do Portfólio
+port_eq_returns = asset_returns.dot(weights_eq)
+
+# Ajuste GARCH no Portfólio
+model_port = arch_model(port_eq_returns * 100, vol='Garch', p=1, q=1)
+res_port = model_port.fit(disp='off')
+vol_forecast_eq = np.sqrt(res_port.forecast(horizon=1).variance.iloc[-1, 0]) / 100
+
+print(f"Retorno Médio Diário (Pesos Iguais): {port_eq_returns.mean():.4%}")
+print(f"Volatilidade Prevista GARCH (Pesos Iguais): {vol_forecast_eq:.4%}")
+```
+## Análise CAPM e Cálculo de Betas
+
+### Modelo de Precificação de Ativos de Capital (CAPM)
+
+O **CAPM** é um modelo fundamental em finanças que relaciona o retorno esperado de um ativo com seu risco sistemático (não diversificável). O modelo assume que:
+
+$$E[r_i] = r_f + \beta_i (E[r_m] - r_f)$$
+
+onde:
+- $E[r_i]$: Retorno esperado do ativo $i$
+- $r_f$: Taxa livre de risco
+- $\beta_i$: Beta do ativo $i$ (medida de risco sistemático)
+- $E[r_m]$: Retorno esperado do mercado
+- $(E[r_m] - r_f)$: Prêmio de risco de mercado
+
+### Interpretação do Beta
+
+O **Beta ($\beta$)** mede a sensibilidade do retorno de um ativo às variações do mercado:
+
+- **$\beta = 1$**: O ativo move-se em sincronia com o mercado
+- **$\beta > 1$**: O ativo é mais volátil que o mercado (agressivo)
+- **$\beta < 1$**: O ativo é menos volátil que o mercado (defensivo)
+- **$\beta < 0$**: O ativo move-se na direção oposta ao mercado (raro)
+
+### Cálculo do Beta Individual
+
+O beta de cada ativo é estimado através de uma regressão linear simples:
+
+$$r_{i,t} = \alpha_i + \beta_i r_{m,t} + \epsilon_{i,t}$$
+
+onde:
+- $r_{i,t}$: Retorno do ativo $i$ no período $t$
+- $r_{m,t}$: Retorno do mercado (benchmark) no período $t$
+- $\alpha_i$: Intercepto (alfa de Jensen, mede performance anormal)
+- $\beta_i$: Coeficiente de inclinação (beta)
+- $\epsilon_{i,t}$: Erro aleatório
+
+### Beta do Portfólio
+
+O beta de um portfólio é calculado como a média ponderada dos betas individuais:
+
+$$\beta_p = \sum_{i=1}^{N} w_i \beta_i$$
+
+Esta propriedade aditiva do beta é uma das vantagens do modelo CAPM, permitindo calcular facilmente o risco sistemático de qualquer combinação de ativos.
+
+```{python}
+#| label: beta-calculation
+#| dependson: importar-acoes
+#| cache: true
+
+betas = {}
+
+# Regressão Linear para cada ativo
+X = sm.add_constant(bench_returns[benchmark]) # Adiciona intercepto
+
+for ticker in tickers:
+    Y = asset_returns[ticker]
+    model = sm.OLS(Y, X, missing='drop').fit()
+    betas[ticker] = model.params.iloc[1]
+
+# Beta do Portfólio Inicial
+beta_port_eq = np.sum(list(betas.values()) * weights_eq)
+
+# Exibição
+beta_df = pd.DataFrame.from_dict(betas, orient='index', columns=['Beta'])
+beta_df = beta_df.sort_values(by='Beta', ascending=False)
+
+fig_beta = px.bar(beta_df, x=beta_df.index, y='Beta', title='Betas Individuais (Sensibilidade ao Ibovespa)', color='Beta')
+fig_beta.add_hline(y=1, line_dash="dash", annotation_text="Mercado (1.0)")
+fig_beta
+
+print(f"Beta do Portfólio Inicial: {beta_port_eq:.4f}")
+```
+## Otimização de Portfólio: Teoria Moderna de Portfólio
+
+### Fundamentos da Otimização de Markowitz
+
+A **Teoria Moderna de Portfólio (MPT)**, desenvolvida por Harry Markowitz em 1952, estabelece que investidores devem escolher portfólios que maximizem o retorno esperado para um dado nível de risco, ou minimizem o risco para um dado nível de retorno esperado.
+
+### Função Objetivo: Maximização do Índice de Sharpe
+
+O **Índice de Sharpe** mede o retorno excedente por unidade de risco (volatilidade):
+
+$$\text{Sharpe Ratio} = \frac{E[r_p] - r_f}{\sigma_p}$$
+
+onde:
+- $E[r_p]$: Retorno esperado do portfólio (anualizado)
+- $r_f$: Taxa livre de risco
+- $\sigma_p$: Volatilidade (desvio padrão) do portfólio (anualizado)
+
+**Interpretação**: Um Sharpe Ratio maior indica melhor relação risco-retorno ajustada.
+
+### Otimização
+
+A otimização busca encontrar os pesos $w = [w_1, w_2, ..., w_N]$ que maximizam o Índice de Sharpe, sujeito às restrições:
+
+1. **Restrição de orçamento**: $\sum_{i=1}^{N} w_i = 1$ (os pesos somam 100%)
+2. **Restrição de não-negatividade**: $w_i \geq 0$ (sem vendas a descoberto)
+
+**Retorno esperado do portfólio**:
+$$E[r_p] = \sum_{i=1}^{N} w_i E[r_i]$$
+
+**Volatilidade do portfólio**:
+$$\sigma_p = \sqrt{\sum_{i=1}^{N} \sum_{j=1}^{N} w_i w_j \sigma_{ij}} = \sqrt{w^T \Sigma w}$$
+
+onde $\Sigma$ é a matriz de covariância dos retornos.
+
+### Algoritmo de Otimização
+
+Utilizamos o método **SLSQP (Sequential Least Squares Programming)** para resolver o problema de otimização não-linear com restrições. Este método é adequado para problemas de programação quadrática como a otimização de portfólio.
+
+```{python}
+#| label: optimization
+#| dependson: [equal-weight-portfolio, beta-calculation]
+#| cache: true
+
+# Funções Objetivo
+def get_ret_vol_sr(weights):
+    weights = np.array(weights)
+    ret = np.sum(asset_returns.mean() * weights) * 252
+    vol = np.sqrt(np.dot(weights.T, np.dot(asset_returns.cov() * 252, weights)))
+    sr = ret / vol
+    return np.array([ret, vol, sr])
+
+def neg_sharpe(weights):
+    return -get_ret_vol_sr(weights)[2]
+
+# Configurações da Otimização
+constraints = ({'type': 'eq', 'fun': lambda x: np.sum(x) - 1})
+bounds = tuple((0, 1) for _ in range(len(tickers)))
+init_guess = weights_eq
+
+# Executar Otimização
+opt_results = minimize(neg_sharpe, init_guess, method='SLSQP', bounds=bounds, constraints=constraints)
+weights_opt = opt_results.x
+
+# Métricas do Portfólio Otimizado
+ret_opt, vol_opt, sr_opt = get_ret_vol_sr(weights_opt)
+beta_port_opt = np.sum(list(betas.values()) * weights_opt)
+
+# Recalcular GARCH para o novo portfólio
+port_opt_daily_ret = asset_returns.dot(weights_opt)
+res_opt_garch = arch_model(port_opt_daily_ret * 100, vol='Garch', p=1, q=1).fit(disp='off')
+vol_forecast_opt_garch = np.sqrt(res_opt_garch.forecast(horizon=1).variance.iloc[-1, 0]) / 100
+```
+## Comparação: Portfólio Inicial vs. Portfólio Otimizado
+
+### Análise Comparativa
+
+A comparação entre o portfólio inicial (pesos iguais) e o portfólio otimizado permite avaliar os benefícios da otimização. Analisamos as seguintes métricas:
+
+1. **Retorno Anual Esperado**: Retorno médio anualizado baseado em dados históricos
+2. **Volatilidade Anual**: Desvio padrão dos retornos anualizado ($\sigma \times \sqrt{252}$)
+3. **Índice de Sharpe**: Medida de retorno ajustado ao risco
+4. **Beta do Portfólio**: Risco sistemático em relação ao mercado
+5. **Volatilidade GARCH (T+1)**: Previsão de volatilidade condicional para o próximo período
+
+### Interpretação dos Resultados
+
+A otimização busca melhorar a eficiência do portfólio, geralmente resultando em:
+- **Maior Índice de Sharpe**: Melhor relação risco-retorno
+- **Alocação diferenciada**: Pesos que refletem as características de risco-retorno de cada ativo
+- **Diversificação otimizada**: Exploração de correlações entre ativos para reduzir risco
+
+É importante notar que a otimização baseia-se em dados históricos e assume que os padrões passados se repetirão no futuro, o que pode não ser verdadeiro em todos os cenários.
+
+```{python}
+#| label: final-comparison
+#| dependson: optimization
+
+# DataFrame de Pesos
+df_comp_weights = pd.DataFrame({
+    'Ativo': tickers,
+    'Peso Inicial': weights_eq,
+    'Peso Otimizado': weights_opt
+}).round(4)
+
+# Plot Alocação
+fig_comp = px.bar(df_comp_weights, x='Ativo', y=['Peso Inicial', 'Peso Otimizado'], 
+                  barmode='group', title='Alocação de Ativos: Antes vs. Depois')
+fig_comp
+
+# DataFrame de Métricas
+metrics_df = pd.DataFrame({
+    'Métrica': ['Retorno Anual Esperado', 'Volatilidade Anual (Histórica)', 'Índice de Sharpe', 'Beta do Portfólio', 'Volatilidade GARCH (T+1)'],
+    'Inicial (Pesos Iguais)': [
+        get_ret_vol_sr(weights_eq)[0], 
+        get_ret_vol_sr(weights_eq)[1], 
+        get_ret_vol_sr(weights_eq)[2], 
+        beta_port_eq,
+        vol_forecast_eq
+    ],
+    'Otimizado (Max Sharpe)': [
+        ret_opt, 
+        vol_opt, 
+        sr_opt, 
+        beta_port_opt,
+        vol_forecast_opt_garch
+    ]
+}).round(4)
+
+print("\n--- Tabela Resumo das Métricas ---")
+pd.set_option('display.max_columns', None)
+pd.set_option('display.width', 1000)
+from IPython.display import display
+display(metrics_df)
+```
+
+Ao compararmos a alocação ingênua (pesos iguais) com a otimizada, percebemos que a diversificação simples não foi suficiente para garantir performance. O portfólio inicial carregava ativos que destruíam valor (retorno de 0.24%). A otimização de Markowitz identificou as ineficiências, retirou peso dos ativos tóxicos e encontrou uma fronteira eficiente que entrega 21% de retorno anual com uma volatilidade menor (13.7%), resultando em um Índice de Sharpe de 1.53, transformando um investimento medíocre em uma carteira robusta e defensiva (Beta 0.50).
+
+## Conclusões e Considerações Finais
+
+### Principais Achados
+
+A análise realizada demonstrou a importância de técnicas avançadas de modelagem financeira para gestão de portfólio:
+
+1. **Heterocedasticidade Condicional**: A presença de clusters de volatilidade nos retornos justifica o uso de modelos GARCH para capturar a dinâmica de risco variável no tempo.
+
+2. **Diversificação de Risco**: A construção de portfólio permite reduzir o risco através da diversificação, explorando correlações entre ativos.
+
+3. **Otimização de Portfólio**: A aplicação da teoria de Markowitz resultou em uma alocação que potencialmente melhora a relação risco-retorno, medida pelo Índice de Sharpe.
+
+4. **Beta e Risco Sistemático**: O cálculo de betas individuais e de portfólio fornece insights sobre a exposição ao risco de mercado, fundamental para gestão de risco e precificação de ativos.
+
+### Limitações e Considerações
+
+É importante reconhecer as limitações desta análise:
+
+- **Dados Históricos**: A otimização baseia-se em dados passados, que podem não refletir condições futuras
+- **Estimativas de Parâmetros**: Erros de estimação na matriz de covariância e retornos esperados podem afetar os resultados
+- **Pressupostos do CAPM**: O modelo assume mercados eficientes e outras hipóteses que podem não se verificar na prática
+- **Reequilíbrio**: Portfólios otimizados requerem rebalanceamento periódico, gerando custos de transação
+
+### Aplicações Práticas
+
+As técnicas apresentadas têm aplicações práticas em:
+- **Gestão de fundos de investimento**: Alocação de ativos e gestão de risco
+- **Análise quantitativa**: Desenvolvimento de estratégias de investimento
+- **Risk management**: Cálculo de VaR e dimensionamento de posições
+- **Pesquisa acadêmica**: Estudos empíricos em finanças
+
+### Recomendações
+
+Para implementação prática, recomenda-se:
+- **Reestimação periódica**: Atualizar parâmetros regularmente com dados mais recentes
+- **Análise de robustez**: Testar a sensibilidade dos resultados a mudanças nos parâmetros
+- **Validação out-of-sample**: Avaliar performance em períodos não utilizados na otimização
+- **Consideração de custos**: Incorporar custos de transação e impostos na análise
+
+---
+
+*Este documento apresenta uma análise completa utilizando técnicas modernas de finanças quantitativas, demonstrando a aplicação prática de modelos GARCH, CAPM e otimização de portfólio em um contexto real de gestão de investimentos.*
