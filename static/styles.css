@@ -1,0 +1,54 @@
+/* Regras para TELA (o que você vê enquanto trabalha) */
+
+img {
+  max-width: 100%; /* Na tela, usa todo o espaço disponível */
+}
+
+/* Regras para quebra de linha em listas e textos longos */
+ul, ol {
+  word-wrap: break-word;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+li {
+  word-wrap: break-word;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+p {
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+/* Ajustar tabelas para evitar scroll horizontal */
+table.dataframe, table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+table.dataframe th, table th {
+  white-space: nowrap;
+  padding: 4px 8px;
+}
+
+table.dataframe td, table td {
+  padding: 4px 8px;
+  word-wrap: break-word;
+  max-width: 200px;
+}
+
+/* Remover scroll horizontal do body e conteúdo */
+body, .content, .page-columns {
+  overflow-x: visible !important;
+  max-width: 100% !important;
+}
+
+/* Ajustar colunas para evitar overflow */
+div.column {
+  overflow-x: visible !important;
+}
+

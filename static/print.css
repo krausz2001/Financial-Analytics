@@ -1,0 +1,82 @@
+/* Regras específicas para IMPRESSÃO (Ctrl+P do Chrome) */
+
+@media print {
+  /* Forçar renderização de gráficos Plotly como imagens */
+  .plotly-graph-div {
+    display: block !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    width: 100% !important;
+    height: auto !important;
+    max-height: 600px !important;
+    visibility: visible !important;
+  }
+  
+  /* Garantir que SVGs e Canvas do Plotly sejam visíveis */
+  .plotly-graph-div svg,
+  .plotly-graph-div canvas {
+    display: block !important;
+    visibility: visible !important;
+    max-width: 100% !important;
+    height: auto !important;
+  }
+  
+  /* Evitar quebra de página em tabelas */
+  table {
+    page-break-inside: avoid;
+    break-inside: avoid;
+    width: 100% !important;
+    max-width: 100% !important;
+    font-size: 0.85em;
+    display: table !important;
+    table-layout: auto;
+  }
+  
+  /* Evitar quebra de página em células de tabela */
+  table td, table th {
+    page-break-inside: avoid;
+    break-inside: avoid;
+    word-wrap: break-word;
+  }
+  
+  /* Remover scroll horizontal */
+  body, .content, .page-columns {
+    overflow-x: visible !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+  
+  /* Ajustar largura de tabelas para caber na página */
+  .dataframe, table {
+    display: table !important;
+    width: 100% !important;
+    table-layout: auto;
+    word-wrap: break-word;
+  }
+  
+  /* Ajustar colunas para evitar overflow */
+  div.column {
+    overflow-x: visible !important;
+    max-width: 100% !important;
+  }
+  
+  /* Garantir que imagens não ultrapassem a página */
+  img {
+    max-width: 100% !important;
+    height: auto !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  
+  /* Evitar quebra de página em blocos de código */
+  pre, code {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  
+  /* Ajustar margens para melhor aproveitamento da página */
+  @page {
+    margin: 1.5cm;
+  }
+}
+
