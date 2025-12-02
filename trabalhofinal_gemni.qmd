@@ -425,7 +425,7 @@ print("\n" + "="*60)
 print("RESUMO: SUGESTÃO DE DISTRIBUIÇÃO")
 print("="*60)
 print(summary_dist.to_string(index=False))
-print("\n💡 Analise os gráficos Q-Q acima para confirmar a escolha!")
+print("\nA análise dos gráficos Q-Q permite entender a distribuição dos dados:")
 print("   - Q-Q Normal: pontos próximos da linha = Normal adequada")
 print("   - Q-Q t-Student: melhor ajuste nas caudas = t-Student preferível")
 ```
@@ -553,10 +553,6 @@ garch_volatilities = pd.DataFrame(index=asset_returns.index)
 forecasts = {}
 best_models_summary = []
 
-print("\n" + "=" * 80)
-print("RESUMO DOS MELHORES MODELOS SELECIONADOS")
-print("=" * 80)
-
 for ticker in tickers:
     if results_grid[ticker]['best_model'] is not None:
         res_best = results_grid[ticker]['best_model']
@@ -579,14 +575,6 @@ for ticker in tickers:
             'BIC': res_best.bic,
             'Vol. Prevista (T+1)': f"{next_vol:.2%}"
         })
-        
-        print(f"{ticker:12s} | {f'GARCH({p_best},{q_best})':12s} | {dist_best:10s} | "
-              f"AIC: {res_best.aic:8.2f} | Vol. T+1: {next_vol:.2%}")
-
-# Criar tabela comparativa
-summary_df = pd.DataFrame(best_models_summary)
-print("\n" + "=" * 80)
-print(summary_df.to_string(index=False))
 ```
 ### Previsão de Volatilidade Um Passo à Frente
 
@@ -596,6 +584,19 @@ Após o ajuste do modelo, realizamos a previsão da volatilidade para o próximo
 - **Pricing de derivativos**: Cálculo de preços de opções que dependem da volatilidade
 
 A previsão é obtida através da equação recursiva do modelo GARCH, utilizando os parâmetros estimados e os valores observados até o período $t$.
+
+```{python}
+#| label: garch-models-summary
+#| dependson: garch-modeling
+
+# Criar tabela comparativa dos melhores modelos
+summary_df = pd.DataFrame(best_models_summary)
+print("\n" + "=" * 80)
+print("RESUMO DOS MELHORES MODELOS SELECIONADOS")
+print("=" * 80)
+print(summary_df.to_string(index=False))
+print("=" * 80)
+```
 
 ## Comparação de Volatilidades entre Ativos
 
@@ -692,18 +693,11 @@ onde:
 - $\beta_i$: Coeficiente de inclinação (beta)
 - $\epsilon_{i,t}$: Erro aleatório
 
-### Beta do Portfólio
-
-O beta de um portfólio é calculado como a média ponderada dos betas individuais:
-
-$$\beta_p = \sum_{i=1}^{N} w_i \beta_i$$
-
-Esta propriedade aditiva do beta é uma das vantagens do modelo CAPM, permitindo calcular facilmente o risco sistemático de qualquer combinação de ativos.
-
 ```{python}
 #| label: beta-calculation
 #| dependson: [importar-acoes, equal-weight-portfolio]
 #| cache: true
+#| fig-cap: "Betas Individuais (Sensibilidade ao Ibovespa)"
 
 betas = {}
 
@@ -714,15 +708,6 @@ for ticker in tickers:
     Y = asset_returns[ticker]
     model = sm.OLS(Y, X, missing='drop').fit()
     betas[ticker] = model.params.iloc[1]
-
-# Beta do Portfólio Inicial
-beta_port_eq = np.sum(list(betas.values()) * weights_eq)
-```
-
-```{python}
-#| label: beta-individuals-chart
-#| dependson: beta-calculation
-#| fig-cap: "Betas Individuais (Sensibilidade ao Ibovespa)"
 
 # Preparar dados para o gráfico
 beta_df = pd.DataFrame.from_dict(betas, orient='index', columns=['Beta'])
@@ -743,10 +728,20 @@ fig_beta.update_layout(
 fig_beta
 ```
 
+### Beta do Portfólio
+
+O beta de um portfólio é calculado como a média ponderada dos betas individuais:
+
+$$\beta_p = \sum_{i=1}^{N} w_i \beta_i$$
+
+Esta propriedade aditiva do beta é uma das vantagens do modelo CAPM, permitindo calcular facilmente o risco sistemático de qualquer combinação de ativos.
+
 ```{python}
-#| label: beta-portfolio-print
+#| label: beta-portfolio-calculation
 #| dependson: beta-calculation
 
+# Beta do Portfólio Inicial
+beta_port_eq = np.sum(list(betas.values()) * weights_eq)
 print(f"Beta do Portfólio Inicial: {beta_port_eq:.4f}")
 ```
 ## Otimização de Portfólio: Teoria Moderna de Portfólio
@@ -767,6 +762,8 @@ onde:
 - $\sigma_p$: Volatilidade (desvio padrão) do portfólio (anualizado)
 
 **Interpretação**: Um Sharpe Ratio maior indica melhor relação risco-retorno ajustada.
+
+![Índice de Sharpe](static/sharp_ratio.png)
 
 ### Otimização
 
