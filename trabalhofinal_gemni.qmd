@@ -1,7 +1,7 @@
 ---
 title: "Análise Financeira de Portfólio"
 subtitle: "Modelagem de Volatilidade GARCH, CAPM e Otimização de Portfólio"
-author: "Alexandre Krausz, Bruno Lira, Gabriel Croquer"
+author: "Alexandre Krausz, Bruno Lira, David Kallas Pinto, Gabriel Croquer, Gabriel Muller"
 date: today
 format:
   html:
@@ -245,6 +245,8 @@ fig_price.update_layout(yaxis_title='Preço Normalizado')
 fig_price
 ```
 
+### Retornos Diários
+
 ```{python}
 #| label: plot-returns
 #| fig-cap: "Retornos Diários e Identificação de Clusters de Volatilidade"
@@ -260,6 +262,15 @@ for i, ticker in enumerate(tickers):
 fig_ret.update_layout(height=1000, title_text="Retornos Diários (Identificação de Clusters de Volatilidade)", showlegend=False)
 fig_ret
 ```
+
+Notícias:
+HAPV - Mar/23 - https://www.seudinheiro.com/2023/especiaissd/hapvida-os-sete-erros-que-fizeram-as-acoes-hapv3-despencarem-quase-50-em-15-dias-jsmn/
+
+HAPV - Nov/25 - https://g1.globo.com/economia/noticia/2025/11/14/hapvida-entenda.ghtml
+
+ITUB - Fev/23 - https://www.infomoney.com.br/mercados/itau-itub4-acoes-vem-superando-topos-anteriores-e-podem-buscar-novas-maximas-aponta-analise-tecnica/
+
+NYT - Ago/25 - https://www.investing.com/news/company-news/new-york-times-q2-2025-slides-digital-growth-drives-278-profit-surge-93CH-4172842
 
 ### Identificação de Heterocedasticidade Condicional
 
@@ -436,11 +447,11 @@ Com base na análise visual dos gráficos Q-Q e histogramas acima, escolhemos ma
 # - ['Normal', 't']: testar ambas e escolher a melhor por AIC
 
 distributions_by_ticker = {
-    'FATN11.SA': ['Normal', 't'],  # Testar ambas
-    'HAPV3.SA': ['Normal', 't'],   # Testar ambas
-    'NYT': ['Normal', 't'],        # Testar ambas
-    'COCA34.SA': ['Normal', 't'],  # Testar ambas
-    'ITUB4.SA': ['Normal', 't']    # Testar ambas
+    'FATN11.SA': ['t'],  # Testar ambas
+    'HAPV3.SA': ['t'],   # Testar ambas
+    'NYT': ['t'],        # Testar ambas
+    'COCA34.SA': ['t'],  # Testar ambas
+    'ITUB4.SA': ['t']    # Testar ambas
 }
 
 # Alternativas (descomente se preferir escolher manualmente):
@@ -979,6 +990,11 @@ fig_simulation.update_yaxes(tickformat='R$ ,.0f')
 
 # Exibir gráfico
 fig_simulation
+```
+
+```{python}
+#| label: portfolio-simulation-stats
+#| dependson: portfolio-simulation
 
 # Exibir estatísticas resumo
 print("\n" + "="*80)
@@ -1046,7 +1062,8 @@ df_comp_weights = pd.DataFrame({
 
 # Plot Alocação
 fig_comp = px.bar(df_comp_weights, x='Ativo', y=['Peso Inicial', 'Peso Otimizado'], 
-                  barmode='group', title='Alocação de Ativos: Antes vs. Depois')
+                  barmode='group', title='Alocação de Ativos: Antes vs. Depois',
+                  color_discrete_map={'Peso Inicial': '#1f77b4', 'Peso Otimizado': '#ff7f0e'})
 fig_comp.update_layout(
     yaxis_title='Peso na Carteira',
     template='plotly_white',
